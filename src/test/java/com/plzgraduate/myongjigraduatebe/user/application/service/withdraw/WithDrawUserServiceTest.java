@@ -8,6 +8,7 @@ import static org.mockito.BDDMockito.then;
 
 import com.plzgraduate.myongjigraduatebe.completedcredit.application.port.DeleteCompletedCreditPort;
 import com.plzgraduate.myongjigraduatebe.parsing.application.port.DeleteParsingTextHistoryPort;
+import com.plzgraduate.myongjigraduatebe.takenlecture.application.port.TakenLectureRevisionPort;
 import com.plzgraduate.myongjigraduatebe.takenlecture.application.usecase.delete.DeleteTakenLectureUseCase;
 import com.plzgraduate.myongjigraduatebe.timetable.application.port.DeleteUserTimetablePort;
 import com.plzgraduate.myongjigraduatebe.user.application.port.DeleteUserPort;
@@ -28,6 +29,8 @@ import static org.mockito.Mockito.inOrder;
 @ExtendWith(MockitoExtension.class)
 class WithDrawUserServiceTest {
 
+	@Mock
+	private TakenLectureRevisionPort takenLectureRevisionPort;
 	@Mock
 	private FindUserUseCase findUserUseCase;
 	@Mock
@@ -95,6 +98,29 @@ class WithDrawUserServiceTest {
 		InOrder inOrder = inOrder(deleteUserTimetablePort, deleteUserPort);
 		inOrder.verify(deleteUserTimetablePort).deleteAllByUser(user);
 		inOrder.verify(deleteUserPort).deleteUser(user);
+	}
+
+	@DisplayName("회원 조회보다 먼저 회원 행 잠금을 잡는다.")
+	@Test
+	void withDrawLocksUserBeforeFirstRead() {
+		//given
+		String password = "abcd1234!";
+		PasswordEncoder encoder = new BCryptPasswordEncoder();
+		User user = User.builder()
+				.id(1L)
+				.password(encoder.encode(password))
+				.build();
+		given(findUserUseCase.findUserById(user.getId())).willReturn(user);
+		given(passwordEncoder.matches(anyString(), anyString())).willReturn(true);
+
+		//when
+		withDrawUserService.withDraw(user.getId(), password);
+
+		//then
+		InOrder inOrder = inOrder(takenLectureRevisionPort, findUserUseCase, deleteTakenLectureByUserUseCase);
+		inOrder.verify(takenLectureRevisionPort).lockForChange(user.getId());
+		inOrder.verify(findUserUseCase).findUserById(user.getId());
+		inOrder.verify(deleteTakenLectureByUserUseCase).deleteAllTakenLecturesByUser(user);
 	}
 
 	@DisplayName("잘못된 비밀번호를 입력하면 예외가 발생한다.")

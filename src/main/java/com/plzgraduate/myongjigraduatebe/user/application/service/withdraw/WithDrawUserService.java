@@ -4,6 +4,7 @@ import com.plzgraduate.myongjigraduatebe.completedcredit.application.port.Delete
 import com.plzgraduate.myongjigraduatebe.core.exception.ErrorCode;
 import com.plzgraduate.myongjigraduatebe.core.meta.UseCase;
 import com.plzgraduate.myongjigraduatebe.parsing.application.port.DeleteParsingTextHistoryPort;
+import com.plzgraduate.myongjigraduatebe.takenlecture.application.port.TakenLectureRevisionPort;
 import com.plzgraduate.myongjigraduatebe.takenlecture.application.usecase.delete.DeleteTakenLectureUseCase;
 import com.plzgraduate.myongjigraduatebe.timetable.application.port.DeleteUserTimetablePort;
 import com.plzgraduate.myongjigraduatebe.user.application.port.DeleteUserPort;
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 class WithDrawUserService implements WithDrawUserUseCase {
 
+	private final TakenLectureRevisionPort takenLectureRevisionPort;
 	private final FindUserUseCase findUserUseCase;
 	private final DeleteTakenLectureUseCase deleteTakenLectureByUserUseCase;
 	private final DeleteParsingTextHistoryPort deleteParsingTextHistoryPort;
@@ -29,6 +31,8 @@ class WithDrawUserService implements WithDrawUserUseCase {
 
 	@Override
 	public void withDraw(Long userId, String password) {
+		// 수강 내역을 스냅샷 조회 후 PK로 지우므로, 첫 조회 전에 회원 행을 잠가 동시 등록 결과까지 보이게 한다.
+		takenLectureRevisionPort.lockForChange(userId);
 		User user = findUserUseCase.findUserById(userId);
 		if (!user.matchPassword(passwordEncoder, password)) {
 			throw new IllegalArgumentException(ErrorCode.INCORRECT_PASSWORD.toString());

@@ -12,9 +12,12 @@ import org.springframework.data.repository.query.Param;
 
 public interface TakenLectureRepository extends JpaRepository<TakenLectureJpaEntity, Long> {
 
-	@Query("delete from TakenLectureJpaEntity t where t.user = :user")
+	@Query("select t.id from TakenLectureJpaEntity t where t.user.id = :userId")
+	List<Long> findIdsByUserId(@Param("userId") Long userId);
+
+	@Query("delete from TakenLectureJpaEntity t where t.id in :ids")
 	@Modifying(clearAutomatically = true, flushAutomatically = true)
-	void deleteAllByUser(@Param("user") UserJpaEntity user);
+	void deleteAllByIdIn(@Param("ids") Collection<Long> ids);
 
 	@Query("SELECT t from TakenLectureJpaEntity t join fetch t.lecture join fetch t.user WHERE t.user = :user")
 	List<TakenLectureJpaEntity> findTakenLectureJpaEntityWithLectureByUser(
