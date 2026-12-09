@@ -107,6 +107,45 @@ class ProductionDeploymentWorkflowTest {
     }
 
     @Test
+    void startupProfilingIsOffByDefaultAndStartupSummaryIsAlwaysPrinted() throws Exception {
+        var result = run(Map.of());
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.trace()).doesNotContain("StartFlightRecording");
+        assertThat(result.output()).contains("[Startup timeline]", "[Startup CPU seconds by thread]")
+            .doesNotContain("Startup recording runs");
+        assertThat(result.trace()).contains("logs mju-graduate-server", "exec mju-graduate-server sh -c");
+        assertThat(result.output().indexOf("Deployment ready:"))
+            .isLessThan(result.output().indexOf("[Startup timeline]"));
+    }
+
+    @Test
+    void startupProfilingRecordsWithoutEnvironmentOrSystemPropertyEvents() throws Exception {
+        var result = run(Map.of("STARTUP_PROFILING", "on"));
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(result.trace()).contains(
+            "-e JAVA_OPTS=-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:StartFlightRecording=name=startup,duration=300s,filename=/tmp/startup.jfr,",
+            "jdk.InitialEnvironmentVariable#enabled=false",
+            "jdk.InitialSystemProperty#enabled=false",
+            "jdk.SystemProcess#enabled=false");
+        assertThat(result.output()).contains("Startup recording runs for 300s");
+    }
+
+    @Test
+    void invalidStartupProfilingDoesNotTouchDocker() throws Exception {
+        var result = run(Map.of("STARTUP_PROFILING", "true"));
+        assertThat(result.exitCode()).as(result.output()).isNotZero();
+        assertThat(result.output()).contains("STARTUP_PROFILING must be on or off");
+        assertThat(result.trace()).isEmpty();
+    }
+
+    @Test
+    void unhealthyAppDoesNotPrintStartupSummary() throws Exception {
+        var result = run(Map.of("MOCK_APP_READY", "false"));
+        assertThat(result.exitCode()).as(result.output()).isNotZero();
+        assertThat(result.output()).doesNotContain("[Startup timeline]");
+    }
+
+    @Test
     void validatesReleaseAndRunsTestsBeforePublishingOrTouchingProduction() throws Exception {
         Map<String, Object> job = map(map(workflow().get("jobs")).get("build"));
         var steps = ((List<?>) job.get("steps")).stream().map(ProductionDeploymentWorkflowTest::map).toList();
@@ -132,9 +171,10 @@ class ProductionDeploymentWorkflowTest {
         assertThat(map(job.get("env"))).containsEntry("DEPLOYMENT_ID", "gha-${{ github.run_id }}-${{ github.run_attempt }}")
             .containsEntry("SHARED_MASTER_CACHE_ENABLED", "${{ vars.SHARED_MASTER_CACHE_ENABLED || 'false' }}")
             .containsEntry("TAKEN_LECTURE_CACHE_MODE", "${{ vars.TAKEN_LECTURE_CACHE_MODE || 'off' }}")
-            .containsEntry("TAKEN_LECTURE_CACHE_NAMESPACE", "${{ vars.TAKEN_LECTURE_CACHE_NAMESPACE || 'prod-dev121-v3' }}");
+            .containsEntry("TAKEN_LECTURE_CACHE_NAMESPACE", "${{ vars.TAKEN_LECTURE_CACHE_NAMESPACE || 'prod-dev121-v3' }}")
+            .containsEntry("STARTUP_PROFILING", "${{ vars.STARTUP_PROFILING || 'off' }}");
         assertThat(map(step("Deploy via SSH").get("with")))
-            .containsEntry("envs", "DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE");
+            .containsEntry("envs", "DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING");
         assertThat(map(step("Build and Push Docker image").get("with")).get("tags").toString())
             .contains("${{ env.DOCKER_IMAGE }}:${{ env.DEPLOYMENT_ID }}");
     }
@@ -164,6 +204,7 @@ class ProductionDeploymentWorkflowTest {
             "DEPLOYMENT_ID", "gha-123-2", "DOCKER_IMAGE", "test/image", "SHARED_MASTER_CACHE_ENABLED", "true"));
         env.put("TAKEN_LECTURE_CACHE_MODE", "off");
         env.put("TAKEN_LECTURE_CACHE_NAMESPACE", "prod-dev121-v3");
+        env.put("STARTUP_PROFILING", "off");
         env.putAll(overrides);
         Process process = builder.start();
         try {
