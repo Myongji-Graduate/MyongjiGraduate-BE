@@ -116,7 +116,7 @@ jobs:
             fi
 
             # JFR은 환경 변수와 시스템 속성을 기록하므로 해당 이벤트를 꺼서 DB 비밀번호 등이 파일에 남지 않게 한다.
-            APP_JAVA_OPTS="-Xms64m -Xmx256m -XX:ActiveProcessorCount=2"
+            APP_JAVA_OPTS="-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1"
             case "$STARTUP_PROFILING" in
               off) ;;
               on) APP_JAVA_OPTS="$APP_JAVA_OPTS -XX:StartFlightRecording=name=startup,duration=300s,filename=/tmp/startup.jfr,jdk.InitialEnvironmentVariable#enabled=false,jdk.InitialSystemProperty#enabled=false,jdk.SystemProcess#enabled=false" ;;

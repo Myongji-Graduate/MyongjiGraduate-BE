@@ -27,7 +27,7 @@ class ProductionDeploymentWorkflowTest {
         assertThat(result.trace()).contains("pull test/image:gha-123-2",
             "--memory=640m --memory-reservation=512m --memory-swap=1g",
             "--label autoheal=true", "--health-start-period=300s",
-            "-e JAVA_OPTS=-Xms64m -Xmx256m -XX:ActiveProcessorCount=2",
+            "-e JAVA_OPTS=-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1",
             "-e SHARED_MASTER_CACHE_ENABLED=true", "-e SHARED_MASTER_CACHE_NAMESPACE=prod",
             "-e SHARED_MASTER_CACHE_VERSION=gha-123-2",
             "-e TAKEN_LECTURE_CACHE_MODE=off", "-e TAKEN_LECTURE_CACHE_NAMESPACE=prod-dev121-v3",
@@ -123,7 +123,7 @@ class ProductionDeploymentWorkflowTest {
         var result = run(Map.of("STARTUP_PROFILING", "on"));
         assertThat(result.exitCode()).as(result.output()).isZero();
         assertThat(result.trace()).contains(
-            "-e JAVA_OPTS=-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:StartFlightRecording=name=startup,duration=300s,filename=/tmp/startup.jfr,",
+            "-e JAVA_OPTS=-Xms64m -Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -XX:StartFlightRecording=name=startup,duration=300s,filename=/tmp/startup.jfr,",
             "jdk.InitialEnvironmentVariable#enabled=false",
             "jdk.InitialSystemProperty#enabled=false",
             "jdk.SystemProcess#enabled=false");
