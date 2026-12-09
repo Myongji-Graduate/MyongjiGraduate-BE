@@ -1,5 +1,6 @@
 package com.plzgraduate.myongjigraduatebe.user.application.service.withdraw;
 
+import com.plzgraduate.myongjigraduatebe.auth.application.port.DeleteRefreshTokenPort;
 import com.plzgraduate.myongjigraduatebe.completedcredit.application.port.DeleteCompletedCreditPort;
 import com.plzgraduate.myongjigraduatebe.core.exception.ErrorCode;
 import com.plzgraduate.myongjigraduatebe.core.meta.UseCase;
@@ -27,6 +28,7 @@ class WithDrawUserService implements WithDrawUserUseCase {
 	private final DeleteUserTimetablePort deleteUserTimetablePort;
 	private final DeleteUserPort deleteUserPort;
 	private final DeleteCompletedCreditPort deleteCompletedCreditPort;
+	private final DeleteRefreshTokenPort deleteRefreshTokenPort;
 	private final PasswordEncoder passwordEncoder;
 
 	@Override
@@ -41,6 +43,7 @@ class WithDrawUserService implements WithDrawUserUseCase {
 		deleteParsingTextHistoryPort.deleteUserParsingTextHistory(user);
 		deleteCompletedCreditPort.deleteAllCompletedCredits(user);
 		deleteUserTimetablePort.deleteAllByUser(user);
+		deleteRefreshTokenPort.deleteAllByUserId(userId);
 		deleteUserPort.deleteUser(user);
 	}
 }

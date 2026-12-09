@@ -243,10 +243,14 @@ class TakenLectureCacheHttpIntegrationTest {
         sql.execute("alter table user drop column taken_lecture_revision");
         sql.execute("drop table lecture_catalog_revision");
         var flyway = Flyway.configure().dataSource(root).locations("classpath:db/migration")
-            .baselineOnMigrate(true).baselineVersion("13").load();
+            .baselineOnMigrate(true).baselineVersion("13").target("15").load();
         assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();
+        // The app account below is DML-only, so migrations after V15 are applied here as root.
+        // Drop the objects Hibernate pre-created for them so each migration creates its own.
+        sql.execute("drop table refresh_token");
+        Flyway.configure().dataSource(root).locations("classpath:db/migration").load().migrate();
         seed();
         sql.execute("create table dev121_http_fault_gate (user_id bigint primary key, enabled boolean not null)");
         sql.update("insert into dev121_http_fault_gate values (?,false)", functional.id());

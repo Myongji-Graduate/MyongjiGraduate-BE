@@ -143,6 +143,7 @@ class TakenLectureCacheConsistencyIntegrationTest {
         assertThat(sql.queryForObject("select @@transaction_isolation", String.class)).isEqualTo("REPEATABLE-READ");
         // Exercise V14/V15 through Flyway against a pre-existing synthetic schema and row.
         // Baseline 13 is only for this fixture; production baseline configuration is unchanged.
+        // Target 15 keeps migrations added after V15 out of this fixture and its execution count.
         sql.execute("alter table user drop column taken_lecture_revision");
         sql.update("insert into user(auth_id,password,student_number,honors_college,entry_year,graduated,taken_credit,total_credit,created_at,updated_at) values (?,?,?,false,20,false,0,0,current_timestamp(6),current_timestamp(6))",
             "SYN-LEGACY", "disabled-synthetic-login", "SYN-LEGACY");
@@ -150,7 +151,7 @@ class TakenLectureCacheConsistencyIntegrationTest {
         var migrationSource = new DriverManagerDataSource(
             context.getBean(HikariDataSource.class).getJdbcUrl(), "root", PASSWORD);
         var flyway = Flyway.configure().dataSource(migrationSource).locations("classpath:db/migration")
-            .baselineOnMigrate(true).baselineVersion("13").load();
+            .baselineOnMigrate(true).baselineVersion("13").target("15").load();
         assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
         flyway.validate();
         assertThat(flyway.migrate().migrationsExecuted).isZero();

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 
+import com.plzgraduate.myongjigraduatebe.auth.application.port.DeleteRefreshTokenPort;
 import com.plzgraduate.myongjigraduatebe.completedcredit.application.port.DeleteCompletedCreditPort;
 import com.plzgraduate.myongjigraduatebe.parsing.application.port.DeleteParsingTextHistoryPort;
 import com.plzgraduate.myongjigraduatebe.takenlecture.application.port.TakenLectureRevisionPort;
@@ -44,6 +45,8 @@ class WithDrawUserServiceTest {
 	@Mock
 	private DeleteCompletedCreditPort deleteCompletedCreditPort;
 	@Mock
+	private DeleteRefreshTokenPort deleteRefreshTokenPort;
+	@Mock
 	private PasswordEncoder passwordEncoder;
 
 	@InjectMocks
@@ -74,7 +77,11 @@ class WithDrawUserServiceTest {
 				.deleteAllCompletedCredits(user);
 		then(deleteUserTimetablePort).should()
 				.deleteAllByUser(user);
-		then(deleteUserPort).should()
+		// 리프레시 토큰은 회원 행을 참조하므로 회원보다 먼저 지워야 한다.
+		InOrder inOrder = inOrder(deleteRefreshTokenPort, deleteUserPort);
+		then(deleteRefreshTokenPort).should(inOrder)
+				.deleteAllByUserId(user.getId());
+		then(deleteUserPort).should(inOrder)
 				.deleteUser(user);
 	}
 
