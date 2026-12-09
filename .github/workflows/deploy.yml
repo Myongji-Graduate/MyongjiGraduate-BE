@@ -19,6 +19,8 @@ jobs:
       # Keep off until migrations and all revision-aware writers have been verified.
       TAKEN_LECTURE_CACHE_MODE: ${{ vars.TAKEN_LECTURE_CACHE_MODE || 'off' }}
       TAKEN_LECTURE_CACHE_NAMESPACE: ${{ vars.TAKEN_LECTURE_CACHE_NAMESPACE || 'prod-dev121-v3' }}
+      # 기동 중 JFR 기록. 원인 분석이 필요한 배포에만 on으로 바꾸고 끝나면 off로 되돌린다.
+      STARTUP_PROFILING: ${{ vars.STARTUP_PROFILING || 'off' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -95,7 +97,7 @@ jobs:
           username: ${{ secrets.WAS_USERNAME }}
           key: ${{ secrets.WAS_KEY }}
           command_timeout: 20m
-          envs: DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE
+          envs: DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING
           script: |
             set -euo pipefail
 
@@ -112,6 +114,14 @@ jobs:
               echo "TAKEN_LECTURE_CACHE_NAMESPACE must contain only letters, digits, dot, underscore, or hyphen"
               exit 1
             fi
+
+            # JFR은 환경 변수와 시스템 속성을 기록하므로 해당 이벤트를 꺼서 DB 비밀번호 등이 파일에 남지 않게 한다.
+            APP_JAVA_OPTS="-Xms64m -Xmx256m -XX:ActiveProcessorCount=2"
+            case "$STARTUP_PROFILING" in
+              off) ;;
+              on) APP_JAVA_OPTS="$APP_JAVA_OPTS -XX:StartFlightRecording=name=startup,duration=300s,filename=/tmp/startup.jfr,jdk.InitialEnvironmentVariable#enabled=false,jdk.InitialSystemProperty#enabled=false,jdk.SystemProcess#enabled=false" ;;
+              *) echo "STARTUP_PROFILING must be on or off"; exit 1 ;;
+            esac
 
             echo "[Disk before]"
             docker system df || true
@@ -166,7 +176,7 @@ jobs:
               --memory=640m --memory-reservation=512m --memory-swap=1g \
               --label autoheal=true \
               --health-start-period=300s --health-timeout=10s --health-retries=5 \
-              -e JAVA_OPTS="-Xms64m -Xmx256m -XX:ActiveProcessorCount=2" \
+              -e JAVA_OPTS="$APP_JAVA_OPTS" \
               --network mju-net \
               --restart unless-stopped \
               --log-opt max-size=10m --log-opt max-file=3 \
@@ -199,6 +209,19 @@ jobs:
               exit 1
             fi
             echo "Deployment ready: $DEPLOYMENT_ID"
+
+            # 기동 구간과 스레드별 CPU 시간을 배포 로그에 남긴다. 고정된 기동 문구와 스레드 이름만 출력한다.
+            echo "[Startup timeline]"
+            docker logs mju-graduate-server 2>&1 \
+              | grep -E "Starting MyongjiGraduateBeApplication|Bootstrapping Spring Data JPA|Tomcat initialized|HikariPool-1 - Start completed|Successfully validated|Initialized JPA EntityManagerFactory|Tomcat started|Started MyongjiGraduateBeApplication" \
+              | cut -c1-220 || true
+            echo "[Startup CPU seconds by thread]"
+            docker exec mju-graduate-server sh -c 'for t in /proc/1/task/*; do printf "%s %s\n" "$(sed "s/.*) //" "$t/stat" | cut -d" " -f12,13)" "$(cat "$t/comm")"; done' \
+              | awk '{printf "%.1f", ($1+$2)/100; for (i=3;i<=NF;i++) printf " %s", $i; print ""}' \
+              | sort -rn | head -12 || true
+            if [ "$STARTUP_PROFILING" = "on" ]; then
+              echo "Startup recording runs for 300s and is saved to /tmp/startup.jfr inside the container."
+            fi
 
             echo "[Disk after]"
             docker system df || true
