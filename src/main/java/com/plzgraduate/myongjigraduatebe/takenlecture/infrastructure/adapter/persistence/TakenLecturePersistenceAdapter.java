@@ -138,7 +138,14 @@ public class TakenLecturePersistenceAdapter implements FindTakenLecturePort, Sav
     @Transactional(propagation = Propagation.MANDATORY)
 	public void deleteAllTakenLecturesByUser(User user) {
         advanceRevision(user.getId());
-		takenLectureRepository.deleteAllByUser(takenLectureMapper.mapToUserJpaEntity(user));
+        // user_id 범위 DELETE는 지울 행이 없어도 Gap Lock을 걸어, 동시에 첫 등록하는 회원끼리 데드락이 난다.
+        // id를 조회해 PK로만 지우고, 지울 행이 없으면 DELETE를 보내지 않는다.
+        // id 조회는 스냅샷 읽기이므로 호출 트랜잭션은 첫 조회 전에 lockForChange를 잡아야 한다.
+        List<Long> ids = takenLectureRepository.findIdsByUserId(user.getId());
+        if (ids.isEmpty()) {
+            return;
+        }
+        takenLectureRepository.deleteAllByIdIn(ids);
 	}
 
 	@Override
