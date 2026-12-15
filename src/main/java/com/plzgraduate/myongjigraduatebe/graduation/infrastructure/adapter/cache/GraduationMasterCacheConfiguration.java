@@ -29,15 +29,21 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
 @Slf4j
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "cache.graduation-master", name = "enabled", havingValue = "true")
 public class GraduationMasterCacheConfiguration {
+    @Bean(destroyMethod = "close")
+    GraduationMasterRedis graduationMasterRedis(LettuceConnectionFactory source,
+        @Value("${cache.graduation-master.timeout:200ms}") Duration timeout) {
+        return new GraduationMasterRedis(source, timeout);
+    }
+
     @Bean
     GraduationMasterCache graduationMasterCache(
-        RedisConnectionFactory factory, ObjectMapper mapper, MeterRegistry registry,
+        GraduationMasterRedis redis, ObjectMapper mapper, MeterRegistry registry,
         @Value("${cache.graduation-master.namespace:}") String namespace,
         @Value("${cache.graduation-master.version:}") String version) {
         if (!namespace.matches("[A-Za-z0-9._-]+")) {
@@ -49,9 +55,10 @@ public class GraduationMasterCacheConfiguration {
             .entryTtl(Duration.ofHours(24))
             .disableCachingNullValues()
             .computePrefixWith(name -> "graduationMaster:v1:" + namespace + ":" + cacheVersion + "::");
-        var manager = RedisCacheManager.builder(factory).cacheDefaults(config).build();
+        var manager = RedisCacheManager.builder(redis.factory()).cacheDefaults(config).build();
         manager.afterPropertiesSet();
-        log.info("Graduation master cache enabled: namespace={}, version={}", namespace, cacheVersion);
+        log.info("Graduation master cache enabled: namespace={}, version={}, timeout={}ms",
+            namespace, cacheVersion, redis.factory().getClientConfiguration().getCommandTimeout().toMillis());
         return new GraduationMasterCache(manager.getCache("graduationMaster"), mapper, registry);
     }
 

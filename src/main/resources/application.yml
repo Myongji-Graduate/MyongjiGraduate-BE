@@ -39,6 +39,7 @@ cache:
     enabled: ${SHARED_MASTER_CACHE_ENABLED:false}
     namespace: ${SHARED_MASTER_CACHE_NAMESPACE:}
     version: ${SHARED_MASTER_CACHE_VERSION:}
+    timeout: ${SHARED_MASTER_CACHE_TIMEOUT:200ms}
 
 logging:
   level:
