@@ -21,6 +21,10 @@ jobs:
       TAKEN_LECTURE_CACHE_NAMESPACE: ${{ vars.TAKEN_LECTURE_CACHE_NAMESPACE || 'prod-dev121-v3' }}
       # 기동 중 JFR 기록. 원인 분석이 필요한 배포에만 on으로 바꾸고 끝나면 off로 되돌린다.
       STARTUP_PROFILING: ${{ vars.STARTUP_PROFILING || 'off' }}
+      GRADUATION_BULKHEAD_ENABLED: ${{ vars.GRADUATION_BULKHEAD_ENABLED || 'false' }}
+      GRADUATION_BULKHEAD_MAX_CONCURRENT: ${{ vars.GRADUATION_BULKHEAD_MAX_CONCURRENT || '8' }}
+      GRADUATION_BULKHEAD_MAX_QUEUED: ${{ vars.GRADUATION_BULKHEAD_MAX_QUEUED || '96' }}
+      GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS: ${{ vars.GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS || '500' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -30,6 +34,25 @@ jobs:
         run: |
           python3 -m unittest discover -s infra/cache -p 'test_*.py'
           python3 infra/cache/check_release.py
+
+      - name: Check graduation bulkhead settings
+        shell: bash
+        run: |
+          # The production container uses 10 Hikari connections and 200 Tomcat workers.
+          case "$GRADUATION_BULKHEAD_ENABLED" in
+            true|false) ;;
+            *) echo "GRADUATION_BULKHEAD_ENABLED must be true or false"; exit 1 ;;
+          esac
+          if [[ ! "$GRADUATION_BULKHEAD_MAX_CONCURRENT" =~ ^[1-9]$ ||
+                ! "$GRADUATION_BULKHEAD_MAX_QUEUED" =~ ^(0|[1-9][0-9]{0,2})$ ||
+                ! "$GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
+            echo "Invalid graduation bulkhead limits"; exit 1
+          fi
+          if (( GRADUATION_BULKHEAD_MAX_CONCURRENT + GRADUATION_BULKHEAD_MAX_QUEUED >= 200 ||
+                GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS > 1500 ||
+                (GRADUATION_BULKHEAD_MAX_QUEUED > 0 && GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS == 0) )); then
+            echo "Invalid graduation bulkhead capacity or wait timeout"; exit 1
+          fi
 
       - name: Test Autoheal deployment script
         run: python3 -m unittest discover -s infra/deployment -p 'test_*.py'
@@ -60,6 +83,10 @@ jobs:
         env:
           SHARED_MASTER_CACHE_ENABLED: 'false'
           TAKEN_LECTURE_CACHE_MODE: 'off'
+          GRADUATION_BULKHEAD_ENABLED: 'false'
+          GRADUATION_BULKHEAD_MAX_CONCURRENT: '8'
+          GRADUATION_BULKHEAD_MAX_QUEUED: '96'
+          GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS: '500'
         run: ./gradlew clean build --no-daemon
 
       # Docker 빌드 (시크릿은 빌드 인자에서 제거)
@@ -97,7 +124,7 @@ jobs:
           username: ${{ secrets.WAS_USERNAME }}
           key: ${{ secrets.WAS_KEY }}
           command_timeout: 20m
-          envs: DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING
+          envs: DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING,GRADUATION_BULKHEAD_ENABLED,GRADUATION_BULKHEAD_MAX_CONCURRENT,GRADUATION_BULKHEAD_MAX_QUEUED,GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS
           script: |
             set -euo pipefail
 
@@ -191,6 +218,10 @@ jobs:
               -e SPRING_DATASOURCE_USERNAME='${{ secrets.DATASOURCE_USERNAME }}' \
               -e SPRING_DATASOURCE_PASSWORD='${{ secrets.DATASOURCE_PASSWORD }}' \
               -e JWT_SECRET='${{ secrets.JWT_SECRET }}' \
+              -e GRADUATION_BULKHEAD_ENABLED="$GRADUATION_BULKHEAD_ENABLED" \
+              -e GRADUATION_BULKHEAD_MAX_CONCURRENT="$GRADUATION_BULKHEAD_MAX_CONCURRENT" \
+              -e GRADUATION_BULKHEAD_MAX_QUEUED="$GRADUATION_BULKHEAD_MAX_QUEUED" \
+              -e GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS="$GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS" \
               -e SPRING_DATA_REDIS_HOST=mg-redis \
               -e SPRING_DATA_REDIS_PORT=6379 \
               -e ADMIN_API_KEY='${{ secrets.ADMIN_API_KEY }}' \

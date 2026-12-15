@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.yaml.snakeyaml.Yaml;
 
@@ -174,9 +175,54 @@ class ProductionDeploymentWorkflowTest {
             .containsEntry("TAKEN_LECTURE_CACHE_NAMESPACE", "${{ vars.TAKEN_LECTURE_CACHE_NAMESPACE || 'prod-dev121-v3' }}")
             .containsEntry("STARTUP_PROFILING", "${{ vars.STARTUP_PROFILING || 'off' }}");
         assertThat(map(step("Deploy via SSH").get("with")))
-            .containsEntry("envs", "DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING");
+            .containsEntry("envs", "DEPLOYMENT_ID,DOCKER_IMAGE,SHARED_MASTER_CACHE_ENABLED,TAKEN_LECTURE_CACHE_MODE,TAKEN_LECTURE_CACHE_NAMESPACE,STARTUP_PROFILING,"
+                + "GRADUATION_BULKHEAD_ENABLED,GRADUATION_BULKHEAD_MAX_CONCURRENT,"
+                + "GRADUATION_BULKHEAD_MAX_QUEUED,GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS");
         assertThat(map(step("Build and Push Docker image").get("with")).get("tags").toString())
             .contains("${{ env.DOCKER_IMAGE }}:${{ env.DEPLOYMENT_ID }}");
+    }
+
+    @Test
+    void checksGraduationLimitsBeforePublicationAndIsolatesTestSettings() throws Exception {
+        var job = map(map(workflow().get("jobs")).get("build"));
+        var steps = ((List<?>) job.get("steps")).stream().map(ProductionDeploymentWorkflowTest::map).toList();
+        assertThat(steps.indexOf(step("Check graduation bulkhead settings")))
+            .isLessThan(steps.indexOf(step("Build and Push Docker image")));
+        var build = map(step("Test and build").get("env"));
+        var deployment = map(job.get("env"));
+        for (var entry : bulkheadDefaults().entrySet()) {
+            assertThat(build).containsEntry(entry.getKey(), entry.getValue());
+            assertThat(deployment).containsEntry(entry.getKey(),
+                "${{ vars." + entry.getKey() + " || '" + entry.getValue() + "' }}");
+        }
+        assertThat(validateBulkhead(Map.of())).isZero();
+        var enabled = Map.of("GRADUATION_BULKHEAD_ENABLED", "true", "GRADUATION_BULKHEAD_MAX_CONCURRENT", "6",
+            "GRADUATION_BULKHEAD_MAX_QUEUED", "32", "GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS", "400");
+        assertThat(validateBulkhead(enabled)).isZero();
+        var result = run(enabled);
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        enabled.forEach((name, value) -> assertThat(result.trace()).contains("-e " + name + "=" + value));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "ENABLED,on", "MAX_CONCURRENT,0", "MAX_CONCURRENT,10", "MAX_QUEUED,-1", "MAX_QUEUED,192",
+        "MAX_QUEUED,012", "WAIT_TIMEOUT_MS,0", "WAIT_TIMEOUT_MS,1501", "WAIT_TIMEOUT_MS,invalid"
+    })
+    void rejectsInvalidGraduationLimits(String suffix, String value) throws Exception {
+        assertThat(validateBulkhead(Map.of("GRADUATION_BULKHEAD_" + suffix, value))).isNotZero();
+    }
+
+    private Map<String, String> bulkheadDefaults() {
+        return Map.of("GRADUATION_BULKHEAD_ENABLED", "false", "GRADUATION_BULKHEAD_MAX_CONCURRENT", "8",
+            "GRADUATION_BULKHEAD_MAX_QUEUED", "96", "GRADUATION_BULKHEAD_WAIT_TIMEOUT_MS", "500");
+    }
+
+    private int validateBulkhead(Map<String, String> overrides) throws Exception {
+        var builder = new ProcessBuilder("bash", "-eu", "-c", step("Check graduation bulkhead settings").get("run").toString());
+        builder.environment().putAll(bulkheadDefaults());
+        builder.environment().putAll(overrides);
+        return builder.start().waitFor();
     }
 
     private Result run(Map<String, String> overrides) throws Exception {
@@ -205,6 +251,7 @@ class ProductionDeploymentWorkflowTest {
         env.put("TAKEN_LECTURE_CACHE_MODE", "off");
         env.put("TAKEN_LECTURE_CACHE_NAMESPACE", "prod-dev121-v3");
         env.put("STARTUP_PROFILING", "off");
+        env.putAll(bulkheadDefaults());
         env.putAll(overrides);
         Process process = builder.start();
         try {
