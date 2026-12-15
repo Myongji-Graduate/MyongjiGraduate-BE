@@ -3,6 +3,7 @@ package com.plzgraduate.myongjigraduatebe.core.exception;
 public enum ErrorCode {
 
 	INTERNAL_SEVER_ERROR,
+	GRADUATION_QUERY_BUSY,
 	INVALIDATED_GRADUATION_CATEGORY,
 	UNFITTED_GRADUATION_CATEGORY,
 	UNREGISTERED_USER,
