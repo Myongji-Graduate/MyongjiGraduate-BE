@@ -38,9 +38,18 @@ final class GraduationMasterRedis implements AutoCloseable {
     }
 
     private static RedisConfiguration endpoint(LettuceConnectionFactory source) {
-        if (source.getClusterConfiguration() != null) return source.getClusterConfiguration();
-        if (source.getSentinelConfiguration() != null) return source.getSentinelConfiguration();
-        if (source.getSocketConfiguration() != null) return source.getSocketConfiguration();
+        var cluster = source.getClusterConfiguration();
+        if (cluster != null) {
+            return cluster;
+        }
+        var sentinel = source.getSentinelConfiguration();
+        if (sentinel != null) {
+            return sentinel;
+        }
+        var socket = source.getSocketConfiguration();
+        if (socket != null) {
+            return socket;
+        }
         return source.getStandaloneConfiguration();
     }
 

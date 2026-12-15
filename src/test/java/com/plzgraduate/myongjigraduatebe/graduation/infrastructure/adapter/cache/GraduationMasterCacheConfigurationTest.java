@@ -16,12 +16,18 @@ import com.plzgraduate.myongjigraduatebe.lecture.infrastructure.adapter.persiste
 import com.plzgraduate.myongjigraduatebe.lecture.infrastructure.adapter.persistence.FindMajorPersistenceAdapter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.data.redis.connection.RedisClusterConfiguration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisSentinelConfiguration;
+import org.springframework.data.redis.connection.RedisSocketConfiguration;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
 class GraduationMasterCacheConfigurationTest {
@@ -116,6 +122,45 @@ class GraduationMasterCacheConfigurationTest {
                 assertThat(redis.factory().isRunning()).isFalse();
                 assertThat(app.isRunning()).isTrue();
             });
+    }
+
+    @Test
+    void sharedClientPreservesClusterEndpoint() {
+        var cluster = new RedisClusterConfiguration().clusterNode("localhost", 7200);
+        try (var redis = new GraduationMasterRedis(new LettuceConnectionFactory(cluster), Duration.ofMillis(200))) {
+            assertThat(redis.factory().getClusterConfiguration()).isSameAs(cluster);
+        }
+    }
+
+    @Test
+    void sharedClientPreservesSentinelEndpoint() {
+        var sentinel = new RedisSentinelConfiguration().master("test").sentinel("localhost", 26379);
+        try (var redis = new GraduationMasterRedis(new LettuceConnectionFactory(sentinel), Duration.ofMillis(200))) {
+            assertThat(redis.factory().getSentinelConfiguration()).isSameAs(sentinel);
+        }
+    }
+
+    @Test
+    void sharedClientPreservesSocketEndpoint() {
+        var socket = new RedisSocketConfiguration("/tmp/test-redis.sock");
+        try (var redis = new GraduationMasterRedis(new LettuceConnectionFactory(socket), Duration.ofMillis(200))) {
+            assertThat(redis.factory().getSocketConfiguration()).isSameAs(socket);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void sharedClientPreservesTlsMode(boolean startTls) {
+        var ssl = LettuceClientConfiguration.builder().useSsl();
+        if (startTls) {
+            ssl.startTls();
+        }
+        var source = new LettuceConnectionFactory(new RedisStandaloneConfiguration(), ssl.build());
+        try (var redis = new GraduationMasterRedis(source, Duration.ofMillis(200))) {
+            var client = redis.factory().getClientConfiguration();
+            assertThat(client.isUseSsl()).isTrue();
+            assertThat(client.isStartTls()).isEqualTo(startTls);
+        }
     }
 
     @Test
