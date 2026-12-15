@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class GraduationQueryBulkhead {
     private static final String REJECTIONS = "graduation.bulkhead.rejected";
+    private static final String REASON_TAG = "reason";
     private final boolean enabled;
     private final int waitTimeoutMs;
     private final Semaphore running;
@@ -41,9 +42,9 @@ public final class GraduationQueryBulkhead {
         this.waiting = new Semaphore(maxQueued);
         metrics.gauge("graduation.bulkhead.active", running, permits -> maxConcurrent - permits.availablePermits());
         metrics.gauge("graduation.bulkhead.waiting", waiting, permits -> maxQueued - permits.availablePermits());
-        full = metrics.counter(REJECTIONS, "reason", "full");
-        timeout = metrics.counter(REJECTIONS, "reason", "timeout");
-        interrupted = metrics.counter(REJECTIONS, "reason", "interrupted");
+        full = metrics.counter(REJECTIONS, REASON_TAG, "full");
+        timeout = metrics.counter(REJECTIONS, REASON_TAG, "timeout");
+        interrupted = metrics.counter(REJECTIONS, REASON_TAG, "interrupted");
         waitTime = metrics.timer("graduation.bulkhead.wait");
     }
 
