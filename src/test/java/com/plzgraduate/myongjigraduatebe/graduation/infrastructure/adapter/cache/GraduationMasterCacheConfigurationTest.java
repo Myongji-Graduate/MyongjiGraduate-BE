@@ -93,7 +93,7 @@ class GraduationMasterCacheConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"timeout=0ms", "timeout=-1ms", "timeout=2001ms"})
+    @ValueSource(strings = {"timeout=0ms", "timeout=-1ms", "timeout=2001ms", "max-concurrent=0"})
     void rejectsInvalidLimitsWhenEnabled(String property) {
         runner.withPropertyValues("cache.graduation-master.enabled=true",
             "cache.graduation-master.namespace=test", "cache.graduation-master." + property)
@@ -103,7 +103,7 @@ class GraduationMasterCacheConfigurationTest {
     @Test
     void configuredTimeoutDoesNotMutateOrDestroyTheDefaultClient() {
         runner.withPropertyValues("cache.graduation-master.enabled=true", "cache.graduation-master.namespace=test",
-            "cache.graduation-master.timeout=500ms")
+            "cache.graduation-master.timeout=500ms", "cache.graduation-master.max-concurrent=2")
             .run(context -> {
                 var redis = context.getBean(GraduationMasterRedis.class);
                 var app = context.getBean(LettuceConnectionFactory.class);

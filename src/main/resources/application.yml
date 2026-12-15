@@ -40,6 +40,7 @@ cache:
     namespace: ${SHARED_MASTER_CACHE_NAMESPACE:}
     version: ${SHARED_MASTER_CACHE_VERSION:}
     timeout: ${SHARED_MASTER_CACHE_TIMEOUT:200ms}
+    max-concurrent: ${SHARED_MASTER_CACHE_MAX_CONCURRENT:8}
 
 logging:
   level:

@@ -4,44 +4,33 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.Cache;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-@Slf4j
 final class GraduationMasterCache {
-    private static final long RETRY_DELAY_NANOS = Duration.ofSeconds(5).toNanos();
+    private final MasterCacheAccess access;
     private final Cache cache;
     private final ObjectMapper mapper;
     private final Object[] locks = new Object[256];
-    private final AtomicLong lastFailure = new AtomicLong();
-    private final LongSupplier ticker;
     private final Counter hits;
     private final Counter misses;
     private final Counter loads;
-    private final Counter errors;
     private final Counter bypasses;
 
-    GraduationMasterCache(Cache cache, ObjectMapper mapper, MeterRegistry registry) {
-        this(cache, mapper, registry, System::nanoTime);
-    }
-
-    GraduationMasterCache(Cache cache, ObjectMapper mapper, MeterRegistry registry, LongSupplier ticker) {
+    GraduationMasterCache(Cache cache, ObjectMapper mapper, MeterRegistry registry,
+        LongSupplier ticker, int maxConcurrent) {
         this.cache = cache;
         this.mapper = mapper;
-        this.ticker = ticker;
+        access = new MasterCacheAccess(maxConcurrent, ticker, registry);
         Arrays.setAll(locks, ignored -> new Object());
         hits = counter(registry, "hit");
         misses = counter(registry, "miss");
         loads = counter(registry, "load");
-        errors = counter(registry, "error");
         bypasses = counter(registry, "bypass");
     }
 
@@ -58,36 +47,54 @@ final class GraduationMasterCache {
     }
 
     <T> List<T> get(String key, Class<T> entryType, Supplier<List<T>> loader) {
-        if (isCoolingDown()) {
-            bypasses.increment();
-            return load(loader);
-        }
-        // This only coalesces loads within one JVM, not across application instances.
-        synchronized (locks[Math.floorMod(key.hashCode(), locks.length)]) {
-            if (isCoolingDown()) {
-                bypasses.increment();
-                return load(loader);
-            }
-            try {
-                Cache.ValueWrapper entry = cache.get(key);
-                if (entry != null) {
-                    if (!(entry.get() instanceof List<?> values)
-                        || values.stream().anyMatch(value -> !entryType.isInstance(value))) {
-                        throw new IllegalStateException("Unexpected graduation master cache schema");
+        boolean attempted = false;
+        if (!access.blocked()) {
+            // Coalesce local misses. Run failure/saturation fallback outside the stripe lock.
+            synchronized (locks[Math.floorMod(key.hashCode(), locks.length)]) {
+                attempted = access.tryRead();
+                if (attempted) {
+                    List<T> result = readOrPopulate(key, entryType, loader);
+                    if (result != null) {
+                        return result;
                     }
-                    List<T> result = values.stream().map(entryType::cast).toList();
-                    hits.increment();
-                    return result;
                 }
-            } catch (RuntimeException exception) {
-                cacheFailure(exception);
-                return load(loader);
             }
-            misses.increment();
-            List<T> result = load(loader);
-            publishAfterCommit(key, result);
-            return result;
         }
+        if (!attempted) {
+            bypasses.increment();
+        }
+        return load(loader);
+    }
+
+    // A null result signals a Redis error. A valid empty DB result is always an empty list.
+    private <T> List<T> readOrPopulate(String key, Class<T> entryType, Supplier<List<T>> loader) {
+        boolean success = false;
+        try {
+            Cache.ValueWrapper entry = cache.get(key);
+            if (entry != null) {
+                List<T> result = validated(entry.get(), entryType);
+                hits.increment();
+                success = true;
+                return result;
+            }
+            success = true;
+        } catch (RuntimeException exception) {
+            access.fail(exception);
+            return null;
+        } finally {
+            access.exit(success);
+        }
+        misses.increment();
+        List<T> result = load(loader);
+        publishAfterCommit(key, result);
+        return result;
+    }
+
+    private static <T> List<T> validated(Object entry, Class<T> entryType) {
+        if (!(entry instanceof List<?> values) || values.stream().anyMatch(value -> !entryType.isInstance(value))) {
+            throw new IllegalStateException("Unexpected graduation master cache schema");
+        }
+        return values.stream().map(entryType::cast).toList();
     }
 
     private <T> List<T> load(Supplier<List<T>> loader) {
@@ -110,28 +117,15 @@ final class GraduationMasterCache {
     }
 
     private void put(String key, List<?> value) {
-        if (isCoolingDown()) {
+        if (!access.tryWrite()) {
             return;
         }
         try {
             cache.put(key, value);
         } catch (RuntimeException exception) {
-            cacheFailure(exception);
-        }
-    }
-
-    private boolean isCoolingDown() {
-        long failedAt = lastFailure.get();
-        return failedAt != 0 && ticker.getAsLong() - failedAt < RETRY_DELAY_NANOS;
-    }
-
-    private void cacheFailure(RuntimeException exception) {
-        errors.increment();
-        long now = ticker.getAsLong();
-        long previous = lastFailure.getAndSet(now == 0 ? 1 : now);
-        if (previous == 0 || now - previous >= RETRY_DELAY_NANOS) {
-            log.warn("Graduation master cache unavailable; using DB for 5s ({})",
-                exception.getClass().getSimpleName());
+            access.fail(exception);
+        } finally {
+            access.exit(false);
         }
     }
 }

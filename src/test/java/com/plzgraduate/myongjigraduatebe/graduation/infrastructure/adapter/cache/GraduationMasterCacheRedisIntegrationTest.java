@@ -77,7 +77,7 @@ class GraduationMasterCacheRedisIntegrationTest {
     }
 
     private GraduationMasterCache version(String version) {
-        return config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(), namespace, version);
+        return config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(), 4, namespace, version);
     }
 
     @Test
@@ -124,7 +124,7 @@ class GraduationMasterCacheRedisIntegrationTest {
         var redis = new StringRedisTemplate(factory);
         assertThat(redis.getExpire("graduationMaster:v1:" + namespace + ":data-1::" + key, TimeUnit.SECONDS))
             .isBetween(86_390L, 86_400L);
-        var otherEnvironment = config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(),
+        var otherEnvironment = config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(), 4,
             namespace + "-other", "data-1");
         assertThat(otherEnvironment.get(key, String.class, () -> List.of("other"))).containsExactly("other");
     }

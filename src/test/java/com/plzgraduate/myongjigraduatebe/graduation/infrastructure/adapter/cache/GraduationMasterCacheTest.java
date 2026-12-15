@@ -31,7 +31,7 @@ class GraduationMasterCacheTest {
     private final AtomicLong clock = new AtomicLong(1);
     private final Cache storage = spy(new ConcurrentMapCache("test"));
     private final GraduationMasterCache cache = new GraduationMasterCache(
-        storage, new ObjectMapper(), registry, clock::get);
+        storage, new ObjectMapper(), registry, clock::get, 4);
 
     @Test
     void cachesEmptyResultsAndMeasuresHitsMissesAndLoads() {
@@ -161,6 +161,121 @@ class GraduationMasterCacheTest {
         source.clear();
         assertThat(result).containsExactly("original");
         assertThatThrownBy(result::clear).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    @Timeout(10)
+    void saturationUsesDbWithoutPublishingOrOpeningTheCircuit() throws Exception {
+        var single = new GraduationMasterCache(storage, new ObjectMapper(), registry, clock::get, 1);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(4, TimeUnit.SECONDS)) throw new AssertionError("blocked read");
+            return null;
+        }).when(storage).get("slow");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var slow = pool.submit(() -> single.get("slow", String.class, () -> List.of("slow")));
+            try {
+                assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(single.get("other", String.class, () -> List.of("db"))).containsExactly("db");
+                verify(storage, never()).get("other");
+                verify(storage, never()).put(eq("other"), any());
+                assertThat(count("saturated")).isEqualTo(1);
+                assertThat(count("error")).isZero();
+            } finally {
+                release.countDown();
+            }
+            assertThat(slow.get(2, TimeUnit.SECONDS)).containsExactly("slow");
+        }
+        assertThat(single.get("other", String.class, () -> List.of("new"))).containsExactly("new");
+        verify(storage).get("other");
+    }
+
+    @Test
+    @Timeout(10)
+    void onlyOneReadProbesAfterCooldownAndLateCommitCannotProbe() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        beginTransaction();
+        cache.get("late", String.class, () -> List.of("old"));
+        var callbacks = TransactionSynchronizationManager.getSynchronizations();
+        TransactionSynchronizationManager.clear();
+        doThrow(new IllegalStateException("down")).when(storage).get("down");
+        cache.get("down", String.class, List::of);
+        clock.addAndGet(Duration.ofSeconds(5).toNanos());
+        callbacks.forEach(TransactionSynchronization::afterCommit);
+        verify(storage, never()).put(eq("late"), any());
+        doAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(4, TimeUnit.SECONDS)) throw new AssertionError("blocked probe");
+            return (Cache.ValueWrapper) () -> List.of("up");
+        }).when(storage).get("probe");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var probe = pool.submit(() -> cache.get("probe", String.class, List::of));
+            try {
+                assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(cache.get("other", String.class, () -> List.of("db"))).containsExactly("db");
+                assertThat(cache.get("probe", String.class, () -> List.of("db"))).containsExactly("db");
+                verify(storage, never()).get("other");
+                assertThat(count("probe")).isEqualTo(1);
+            } finally {
+                release.countDown();
+            }
+            assertThat(probe.get(2, TimeUnit.SECONDS)).containsExactly("up");
+        }
+        cache.get("other", String.class, List::of);
+        verify(storage).get("other");
+    }
+
+    @Test
+    @Timeout(10)
+    void lateSuccessfulReadCannotCloseCircuitOpenedByAnotherRead() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(4, TimeUnit.SECONDS)) throw new AssertionError("blocked read");
+            return (Cache.ValueWrapper) () -> List.of("cached");
+        }).when(storage).get("inflight");
+        doThrow(new IllegalStateException("down")).when(storage).get("down");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> cache.get("inflight", String.class, List::of));
+            try {
+                assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+                cache.get("down", String.class, List::of);
+                clock.addAndGet(Duration.ofSeconds(5).toNanos());
+                cache.get("waiting", String.class, List::of);
+                verify(storage, never()).get("waiting");
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get(2, TimeUnit.SECONDS)).containsExactly("cached");
+        }
+        assertThat(count("probe")).isZero();
+        cache.get("next", String.class, List::of);
+        assertThat(count("probe")).isEqualTo(1);
+        verify(storage).get("next");
+    }
+
+    @Test
+    void failedProbeReopensForFiveSecondsAndDbExceptionsRemainVisible() {
+        doThrow(new IllegalStateException("down")).when(storage).get("key");
+        cache.get("key", String.class, List::of);
+        clock.addAndGet(Duration.ofSeconds(5).toNanos());
+        cache.get("key", String.class, List::of);
+        clock.addAndGet(Duration.ofSeconds(4).toNanos());
+        assertThatThrownBy(() -> cache.get("key", String.class, () -> {
+            throw new IllegalArgumentException("SQL");
+        })).hasMessage("SQL");
+        verify(storage, times(2)).get("key");
+        assertThat(count("probe")).isEqualTo(1);
+        assertThat(count("error")).isEqualTo(2);
+        clock.addAndGet(Duration.ofSeconds(1).toNanos());
+        doCallRealMethod().when(storage).get("key");
+        cache.get("key", String.class, () -> List.of("back"));
+        assertThat(cache.get("key", String.class, List::of)).containsExactly("back");
+        assertThat(count("probe")).isEqualTo(2);
     }
 
     private void beginTransaction() {

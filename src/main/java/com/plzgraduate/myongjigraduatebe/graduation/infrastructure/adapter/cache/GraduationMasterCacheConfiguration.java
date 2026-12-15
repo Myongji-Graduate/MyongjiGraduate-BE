@@ -44,6 +44,7 @@ public class GraduationMasterCacheConfiguration {
     @Bean
     GraduationMasterCache graduationMasterCache(
         GraduationMasterRedis redis, ObjectMapper mapper, MeterRegistry registry,
+        @Value("${cache.graduation-master.max-concurrent:8}") int maxConcurrent,
         @Value("${cache.graduation-master.namespace:}") String namespace,
         @Value("${cache.graduation-master.version:}") String version) {
         if (!namespace.matches("[A-Za-z0-9._-]+")) {
@@ -57,9 +58,10 @@ public class GraduationMasterCacheConfiguration {
             .computePrefixWith(name -> "graduationMaster:v1:" + namespace + ":" + cacheVersion + "::");
         var manager = RedisCacheManager.builder(redis.factory()).cacheDefaults(config).build();
         manager.afterPropertiesSet();
-        log.info("Graduation master cache enabled: namespace={}, version={}, timeout={}ms",
-            namespace, cacheVersion, redis.factory().getClientConfiguration().getCommandTimeout().toMillis());
-        return new GraduationMasterCache(manager.getCache("graduationMaster"), mapper, registry);
+        log.info("Graduation master cache enabled: namespace={}, version={}, timeout={}ms, maxConcurrent={}",
+            namespace, cacheVersion, redis.factory().getClientConfiguration().getCommandTimeout().toMillis(), maxConcurrent);
+        return new GraduationMasterCache(manager.getCache("graduationMaster"), mapper, registry,
+            System::nanoTime, maxConcurrent);
     }
 
     static String resolveVersion(String configuredVersion) {
