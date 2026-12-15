@@ -14,6 +14,7 @@ import com.plzgraduate.myongjigraduatebe.core.config.JpaAuditingConfig;
 import com.plzgraduate.myongjigraduatebe.core.config.QuerydslConfig;
 import com.plzgraduate.myongjigraduatebe.core.config.SecurityConfig;
 import com.plzgraduate.myongjigraduatebe.graduation.api.FindDetailGraduationController;
+import com.plzgraduate.myongjigraduatebe.graduation.api.GraduationQueryBulkhead;
 import com.plzgraduate.myongjigraduatebe.graduation.application.usecase.CalculateGraduationUseCase;
 import com.plzgraduate.myongjigraduatebe.graduation.application.usecase.CalculateSingleDetailGraduationUseCase;
 import com.plzgraduate.myongjigraduatebe.lecture.api.SearchLectureController;
@@ -43,18 +44,21 @@ import com.plzgraduate.myongjigraduatebe.user.application.usecase.resetpassword.
 import com.plzgraduate.myongjigraduatebe.user.application.usecase.signup.SignUpUseCase;
 import com.plzgraduate.myongjigraduatebe.user.application.usecase.validate.ValidateUserUseCase;
 import com.plzgraduate.myongjigraduatebe.user.application.usecase.withdraw.WithDrawUserUseCase;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 @ActiveProfiles("test")
+@Import({GraduationQueryBulkhead.class, SimpleMeterRegistry.class})
 @ComponentScan(
 	basePackageClasses = {SecurityConfig.class, TokenProvider.class},
 	excludeFilters = @ComponentScan.Filter(

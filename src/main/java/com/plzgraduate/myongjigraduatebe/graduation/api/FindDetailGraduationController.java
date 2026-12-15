@@ -17,17 +17,17 @@ import org.springframework.web.bind.annotation.RequestParam;
 public class FindDetailGraduationController implements FindDetailGraduationApiPresentation {
 
 	private final CalculateSingleDetailGraduationUseCase calculateSingleDetailGraduationUseCase;
+	private final GraduationQueryBulkhead bulkhead;
 
 	@GetMapping
 	public DetailGraduationResultResponse getDetailGraduation(
 		@LoginUser Long userId,
 		@RequestParam GraduationCategory graduationCategory
 	) {
-		DetailGraduationResult detailGraduationResult = calculateSingleDetailGraduationUseCase.calculateSingleDetailGraduation(
-			userId,
-			graduationCategory
+		DetailGraduationResult detailGraduationResult = bulkhead.execute(
+			() -> calculateSingleDetailGraduationUseCase.calculateSingleDetailGraduation(userId, graduationCategory)
 		);
-		
+
 		return DetailGraduationResultResponse.from(detailGraduationResult);
 	}
 }
