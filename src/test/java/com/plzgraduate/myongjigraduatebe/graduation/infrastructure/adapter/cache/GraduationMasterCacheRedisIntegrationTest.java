@@ -46,6 +46,7 @@ class GraduationMasterCacheRedisIntegrationTest {
     private static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
         .withExposedPorts(6379);
     private static LettuceConnectionFactory factory;
+    private static GraduationMasterRedis master;
     private final GraduationMasterCacheConfiguration config = new GraduationMasterCacheConfiguration();
     private final Lecture lecture = Lecture.of("TEST", "Test", 3, 0, "OLD");
     private String namespace;
@@ -55,13 +56,15 @@ class GraduationMasterCacheRedisIntegrationTest {
     static void connect() {
         factory = new LettuceConnectionFactory(
             new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379)),
-            LettuceClientConfiguration.builder().commandTimeout(Duration.ofSeconds(1)).build());
+            LettuceClientConfiguration.builder().commandTimeout(Duration.ofSeconds(3)).build());
         factory.afterPropertiesSet();
         factory.start();
+        master = new GraduationMasterRedis(factory, Duration.ofMillis(200));
     }
 
     @AfterAll
     static void disconnect() {
+        if (master != null) master.close();
         if (factory != null) {
             factory.destroy();
         }
@@ -74,7 +77,27 @@ class GraduationMasterCacheRedisIntegrationTest {
     }
 
     private GraduationMasterCache version(String version) {
-        return config.graduationMasterCache(factory, new ObjectMapper(), new SimpleMeterRegistry(), namespace, version);
+        return config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(), 4, namespace, version);
+    }
+
+    @Test
+    void delayedSharedRedisFallsBackBeforeTheGlobalTimeout() throws Exception {
+        String key = cache.key("core", 20);
+        assertThat(cache.get(key, String.class, () -> List.of("old"))).containsExactly("old");
+        assertThat(cache.get(key, String.class, () -> List.of("unexpected"))).containsExactly("old");
+        var pause = REDIS.execInContainer("redis-cli", "CLIENT", "PAUSE", "1500", "ALL");
+        assertThat(pause.getStdout().trim()).isEqualTo("OK");
+        try {
+            long start = System.nanoTime();
+            var result = cache.get(key, String.class, () -> List.of("db"));
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+            assertThat(result).containsExactly("db");
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(1));
+            assertThat(cache.get(key, String.class, () -> List.of("bypass"))).containsExactly("bypass");
+        } finally {
+            REDIS.execInContainer("redis-cli", "CLIENT", "UNPAUSE");
+        }
+        assertThat(factory.getClientConfiguration().getCommandTimeout()).isEqualTo(Duration.ofSeconds(3));
     }
 
     @Test
@@ -101,7 +124,7 @@ class GraduationMasterCacheRedisIntegrationTest {
         var redis = new StringRedisTemplate(factory);
         assertThat(redis.getExpire("graduationMaster:v1:" + namespace + ":data-1::" + key, TimeUnit.SECONDS))
             .isBetween(86_390L, 86_400L);
-        var otherEnvironment = config.graduationMasterCache(factory, new ObjectMapper(), new SimpleMeterRegistry(),
+        var otherEnvironment = config.graduationMasterCache(master, new ObjectMapper(), new SimpleMeterRegistry(), 4,
             namespace + "-other", "data-1");
         assertThat(otherEnvironment.get(key, String.class, () -> List.of("other"))).containsExactly("other");
     }
