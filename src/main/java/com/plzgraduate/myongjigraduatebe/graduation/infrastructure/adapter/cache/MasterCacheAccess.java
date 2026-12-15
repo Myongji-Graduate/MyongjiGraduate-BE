@@ -24,9 +24,13 @@ final class MasterCacheAccess {
         if (limit < 1) throw new IllegalArgumentException("Shared cache max-concurrent must be positive");
         this.limit = limit;
         this.clock = clock;
-        errors = registry.counter("graduation.master.cache", "outcome", "error");
-        saturated = registry.counter("graduation.master.cache", "outcome", "saturated");
-        probes = registry.counter("graduation.master.cache", "outcome", "probe");
+        errors = counter(registry, "error");
+        saturated = counter(registry, "saturated");
+        probes = counter(registry, "probe");
+    }
+
+    static Counter counter(MeterRegistry registry, String outcome) {
+        return registry.counter("graduation.master.cache", "outcome", outcome);
     }
 
     synchronized boolean blocked() {

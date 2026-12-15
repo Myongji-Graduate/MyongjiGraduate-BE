@@ -95,6 +95,42 @@ class GraduationMasterCacheTest {
     }
 
     @Test
+    void emptyFallbackIsNotPublishedAndDoesNotMaskTheNextDbResult() {
+        doThrow(new IllegalStateException("Redis unavailable")).when(storage).get("key");
+
+        assertThat(cache.get("key", String.class, List::of)).isEmpty();
+        assertThat(cache.get("key", String.class, () -> List.of("updated"))).containsExactly("updated");
+
+        verify(storage, times(1)).get("key");
+        verify(storage, never()).put(any(), any());
+        assertThat(count("load")).isEqualTo(2);
+        assertThat(count("miss")).isZero();
+        assertThat(count("hit")).isZero();
+    }
+
+    @Test
+    void overlappingFailuresPostponeTheRecoveryProbeUntilTheLastCooldownExpires() {
+        var access = new MasterCacheAccess(2, clock::get, registry);
+        assertThat(access.tryRead()).isTrue();
+        assertThat(access.tryRead()).isTrue();
+        access.fail(new IllegalStateException("first"));
+        access.exit(false);
+        clock.addAndGet(Duration.ofSeconds(3).toNanos());
+        access.fail(new IllegalStateException("second"));
+        access.exit(false);
+
+        clock.addAndGet(Duration.ofSeconds(2).toNanos());
+        assertThat(access.tryRead()).isFalse();
+        clock.addAndGet(Duration.ofSeconds(3).toNanos());
+        assertThat(access.tryRead()).isTrue();
+        access.exit(true);
+
+        assertThat(count("error")).isEqualTo(2);
+        assertThat(count("probe")).isEqualTo(1);
+        assertThat(access.blocked()).isFalse();
+    }
+
+    @Test
     void writeFailureDoesNotFailSuccessfulDbRead() {
         doThrow(new IllegalStateException("Redis unavailable")).when(storage).put(any(), any());
         assertThat(cache.get("key", String.class, () -> List.of("db"))).containsExactly("db");
@@ -118,6 +154,17 @@ class GraduationMasterCacheTest {
         storage.put("key", List.of(123));
         assertThat(cache.get("key", String.class, () -> List.of("db"))).containsExactly("db");
         assertThat(count("error")).isEqualTo(1);
+    }
+
+    @Test
+    void nonListCacheEntryUsesDbAndBypassesTheCorruptEntryDuringCooldown() {
+        storage.put("legacy", "old format");
+        assertThat(cache.get("legacy", String.class, () -> List.of("db"))).containsExactly("db");
+        assertThat(cache.get("legacy", String.class, List::of)).isEmpty();
+
+        verify(storage, times(1)).get("legacy");
+        assertThat(count("error")).isEqualTo(1);
+        assertThat(count("bypass")).isEqualTo(1);
     }
 
     @Test

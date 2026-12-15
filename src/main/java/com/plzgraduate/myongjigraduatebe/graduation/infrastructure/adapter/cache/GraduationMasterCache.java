@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import org.springframework.cache.Cache;
@@ -28,14 +29,10 @@ final class GraduationMasterCache {
         this.mapper = mapper;
         access = new MasterCacheAccess(maxConcurrent, ticker, registry);
         Arrays.setAll(locks, ignored -> new Object());
-        hits = counter(registry, "hit");
-        misses = counter(registry, "miss");
-        loads = counter(registry, "load");
-        bypasses = counter(registry, "bypass");
-    }
-
-    private Counter counter(MeterRegistry registry, String outcome) {
-        return registry.counter("graduation.master.cache", "outcome", outcome);
+        hits = MasterCacheAccess.counter(registry, "hit");
+        misses = MasterCacheAccess.counter(registry, "miss");
+        loads = MasterCacheAccess.counter(registry, "load");
+        bypasses = MasterCacheAccess.counter(registry, "bypass");
     }
 
     String key(String kind, Object... arguments) {
@@ -53,9 +50,9 @@ final class GraduationMasterCache {
             synchronized (locks[Math.floorMod(key.hashCode(), locks.length)]) {
                 attempted = access.tryRead();
                 if (attempted) {
-                    List<T> result = readOrPopulate(key, entryType, loader);
-                    if (result != null) {
-                        return result;
+                    Optional<List<T>> result = readOrPopulate(key, entryType, loader);
+                    if (result.isPresent()) {
+                        return result.get();
                     }
                 }
             }
@@ -66,8 +63,8 @@ final class GraduationMasterCache {
         return load(loader);
     }
 
-    // A null result signals a Redis error. A valid empty DB result is always an empty list.
-    private <T> List<T> readOrPopulate(String key, Class<T> entryType, Supplier<List<T>> loader) {
+    // Empty means retry outside the lock. A successful lookup can itself contain an empty list.
+    private <T> Optional<List<T>> readOrPopulate(String key, Class<T> entryType, Supplier<List<T>> loader) {
         boolean success = false;
         try {
             Cache.ValueWrapper entry = cache.get(key);
@@ -75,19 +72,19 @@ final class GraduationMasterCache {
                 List<T> result = validated(entry.get(), entryType);
                 hits.increment();
                 success = true;
-                return result;
+                return Optional.of(result);
             }
             success = true;
         } catch (RuntimeException exception) {
             access.fail(exception);
-            return null;
+            return Optional.empty();
         } finally {
             access.exit(success);
         }
         misses.increment();
         List<T> result = load(loader);
         publishAfterCommit(key, result);
-        return result;
+        return Optional.of(result);
     }
 
     private static <T> List<T> validated(Object entry, Class<T> entryType) {
