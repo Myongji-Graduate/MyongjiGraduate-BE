@@ -34,16 +34,24 @@ class TakenLectureRepositoryImplTotalCountMappingTest {
     TakenLectureRepositoryImpl repository;
 
     @Test
-    @DisplayName("getPopularLecturesByTotalCount: credit/total/avg null 분기 커버")
+    @DisplayName("getPopularLecturesByTotalCount: credit/total null과 평점 없음 분기 커버")
     void coversNullGuardsInTotalCountMapping() {
         @SuppressWarnings("unchecked")
         JPAQuery<Tuple> query = Mockito.mock(JPAQuery.class);
         Tuple tuple = Mockito.mock(Tuple.class);
 
         // chain: select(...)->from(...)->groupBy(...)->orderBy(...)->fetch()
+        // 수강 인원 집계(4열)와 평점 집계(2열)는 별도 쿼리다.
         Mockito.when(jpaQueryFactory.select(
-                any(Expression.class), any(Expression.class), any(Expression.class), any(Expression.class), any(Expression.class)
+                any(Expression.class), any(Expression.class), any(Expression.class), any(Expression.class)
         )).thenReturn(query);
+        @SuppressWarnings("unchecked")
+        JPAQuery<Tuple> ratingQuery = Mockito.mock(JPAQuery.class);
+        Mockito.when(jpaQueryFactory.select(any(Expression.class), any(Expression.class))).thenReturn(ratingQuery);
+        Mockito.when(ratingQuery.from((EntityPath<?>) any())).thenReturn(ratingQuery);
+        Mockito.when(ratingQuery.where(Mockito.<com.querydsl.core.types.Predicate>any())).thenReturn(ratingQuery);
+        Mockito.when(ratingQuery.groupBy(Mockito.<Expression<?>>any())).thenReturn(ratingQuery);
+        Mockito.when(ratingQuery.fetch()).thenReturn(List.of());
         Mockito.when(query.from((EntityPath<?>) any())).thenReturn(query);
         Mockito.when(query.groupBy(any(), any(), any())).thenReturn(query);
         Mockito.when(query.orderBy(any(), any())).thenReturn(query);

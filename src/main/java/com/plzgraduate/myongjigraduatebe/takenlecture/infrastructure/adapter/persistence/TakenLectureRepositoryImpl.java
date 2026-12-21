@@ -13,11 +13,8 @@ import com.plzgraduate.myongjigraduatebe.lecture.infrastructure.adapter.persiste
 import com.plzgraduate.myongjigraduatebe.lecture.infrastructure.adapter.persistence.entity.QMajorLectureJpaEntity;
 import com.plzgraduate.myongjigraduatebe.user.domain.model.College;
 import com.querydsl.core.Tuple;
-import com.querydsl.core.types.Expression;
 import com.querydsl.core.types.dsl.BooleanExpression;
 import com.querydsl.core.types.dsl.NumberExpression;
-import com.querydsl.jpa.JPAExpressions;
-import com.querydsl.jpa.JPQLQuery;
 import com.querydsl.jpa.impl.JPAQueryFactory;
 import com.querydsl.jpa.impl.JPAQuery;
 import lombok.RequiredArgsConstructor;
@@ -39,41 +36,70 @@ public class TakenLectureRepositoryImpl implements PopularLecturePort {
 
     @Override
     public List<PopularLectureDto> getPopularLecturesByTotalCount() {
-        QLectureReviewJpaEntity lectureReviewJpaEntity = QLectureReviewJpaEntity.lectureReviewJpaEntity;
-        NumberExpression<Long> countExp = takenLecture.id.count();
-        JPQLQuery<Double> avgExpr = JPAExpressions
-                .select(lectureReviewJpaEntity.rating.avg())
-                .from(lectureReviewJpaEntity)
-                .where(lectureReviewJpaEntity.subject.eq(takenLecture.lecture.name));
+        // 평점을 과목마다 상관 서브쿼리로 구하면 과목 수만큼 강의평 테이블을 다시 읽는다.
+        // 수강 인원과 평점을 각각 한 번씩 집계한 뒤 과목명으로 합친다.
+        List<Tuple> rows = fetchTakenCountRanking();
+        Map<String, Double> averageRatings = findAverageRatingsBySubject(
+                rows.stream().map(tuple -> tuple.get(takenLecture.lecture.name)).toList());
+        return categoryResolver.attachWithoutContext(
+                rows.stream().map(tuple -> toRankingDto(tuple, averageRatings)).toList());
+    }
 
-        List<Tuple> rows = jpaQueryFactory
+    @Override
+    public List<PopularLectureDto> getLectureRankingByTakenCount() {
+        // 시간표 추천처럼 순위만 필요한 곳은 평점을 계산하지 않는다.
+        return categoryResolver.attachWithoutContext(
+                fetchTakenCountRanking().stream().map(tuple -> toRankingDto(tuple, Map.of())).toList());
+    }
+
+    private List<Tuple> fetchTakenCountRanking() {
+        NumberExpression<Long> countExp = takenLecture.id.count();
+        return jpaQueryFactory
                 .select(
                         takenLecture.lecture.id,
                         takenLecture.lecture.name,
                         takenLecture.lecture.credit,
-                        countExp,
-                        avgExpr
+                        countExp
                 )
                 .from(takenLecture)
                 .groupBy(takenLecture.lecture.id, takenLecture.lecture.name, takenLecture.lecture.credit)
                 .orderBy(countExp.desc(), takenLecture.lecture.id.desc())
                 .fetch();
+    }
 
-        List<PopularLectureDto> rawResult = rows.stream().map(tuple -> {
-            String id = tuple.get(takenLecture.lecture.id);
-            String name = tuple.get(takenLecture.lecture.name);
-            Integer credit = tuple.get(takenLecture.lecture.credit);
-            Long total = tuple.get(countExp);
-            Double avg = tuple.get(avgExpr);
+    private PopularLectureDto toRankingDto(Tuple tuple, Map<String, Double> averageRatings) {
+        String id = tuple.get(takenLecture.lecture.id);
+        String name = tuple.get(takenLecture.lecture.name);
+        Integer credit = tuple.get(takenLecture.lecture.credit);
+        Long total = tuple.get(takenLecture.id.count());
 
-            int creditVal = (credit == null) ? 0 : credit;
-            long totalVal = (total == null) ? 0L : total;
-            double avgVal = (avg == null) ? 0.0 : avg;
+        int creditVal = (credit == null) ? 0 : credit;
+        long totalVal = (total == null) ? 0L : total;
+        double avgVal = averageRatings.getOrDefault(name, 0.0);
+        return PopularLectureDto.ofWithAverage(id, name, creditVal, totalVal, null, avgVal);
+    }
 
-            return PopularLectureDto.ofWithAverage(id, name, creditVal, totalVal, null, avgVal);
-        }).toList();
-
-        return categoryResolver.attachWithoutContext(rawResult);
+    private Map<String, Double> findAverageRatingsBySubject(Collection<String> subjects) {
+        List<String> distinctSubjects = subjects.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinctSubjects.isEmpty()) {
+            return Map.of();
+        }
+        QLectureReviewJpaEntity review = QLectureReviewJpaEntity.lectureReviewJpaEntity;
+        NumberExpression<Double> avgExp = review.rating.avg();
+        Map<String, Double> averages = new HashMap<>();
+        jpaQueryFactory
+                .select(review.subject, avgExp)
+                .from(review)
+                .where(review.subject.in(distinctSubjects))
+                .groupBy(review.subject)
+                .fetch()
+                .forEach(tuple -> {
+                    Double avg = tuple.get(avgExp);
+                    if (avg != null) {
+                        averages.put(tuple.get(review.subject), avg);
+                    }
+                });
+        return averages;
     }
 
 
@@ -82,9 +108,11 @@ public class TakenLectureRepositoryImpl implements PopularLecturePort {
     public List<PopularLectureDto> getLecturesByCategory(
             String major, int entryYear, PopularLectureCategory category, int limit, String cursor) {
         List<Tuple> rows = fetchPopularByCategoryWithKeyset(category, major, entryYear, limit, cursor);
-        // Use DISTINCT to avoid inflated counts due to joins (e.g., reviews or major mappings)
+        // Use DISTINCT to avoid inflated counts due to category mapping joins
         NumberExpression<Long> countExp = takenLecture.id.countDistinct();
-        return rows.stream().map(t -> toDto(t, countExp, category)).toList();
+        Map<String, Double> averageRatings = findAverageRatingsBySubject(
+                rows.stream().map(tuple -> tuple.get(takenLecture.lecture.name)).toList());
+        return rows.stream().map(t -> toDto(t, countExp, category, averageRatings)).toList();
     }
 
 
@@ -111,10 +139,9 @@ public class TakenLectureRepositoryImpl implements PopularLecturePort {
     private List<Tuple> fetchPopularByCategoryWithKeyset(
             PopularLectureCategory category, String major, int entryYear, int limit, String rawCursor
     ) {
-        QLectureReviewJpaEntity review = QLectureReviewJpaEntity.lectureReviewJpaEntity;
-        // Avoid row-multiplication inflating totals when joining review or major/category maps
+        // 강의평을 집계 전에 조인하면 수강 행이 강의평 수만큼 불어난다. 평점은 페이지 과목만 따로 집계한다.
+        // Avoid row-multiplication inflating totals when joining category maps
         NumberExpression<Long> countExp = takenLecture.id.countDistinct();
-        Expression<Double> avgExpr = review.rating.avg();
 
         Cursor c = parseCursor(rawCursor);
         BooleanExpression keysetCond = null;
@@ -134,11 +161,9 @@ public class TakenLectureRepositoryImpl implements PopularLecturePort {
                         takenLecture.lecture.id,
                         takenLecture.lecture.name,
                         takenLecture.lecture.credit,
-                        countExp,
-                        avgExpr
+                        countExp
                 )
-                .from(takenLecture)
-                .leftJoin(review).on(review.subject.eq(takenLecture.lecture.name));
+                .from(takenLecture);
 
         applyCategoryJoin(category, major, entryYear, query);
 
@@ -191,16 +216,16 @@ public class TakenLectureRepositoryImpl implements PopularLecturePort {
         }
     }
 
-    private PopularLectureDto toDto(Tuple tuple, NumberExpression<Long> countExp, PopularLectureCategory category) {
+    private PopularLectureDto toDto(Tuple tuple, NumberExpression<Long> countExp, PopularLectureCategory category,
+            Map<String, Double> averageRatings) {
         String id = tuple.get(takenLecture.lecture.id);
         String name = tuple.get(takenLecture.lecture.name);
         Integer credit = tuple.get(takenLecture.lecture.credit);
         Long total = tuple.get(countExp);
-        Double avg = tuple.get(4, Double.class);
 
         int creditVal = (credit == null) ? 0 : credit;
         long totalVal = (total == null) ? 0L : total;
-        double avgVal = (avg == null) ? 0.0 : avg;
+        double avgVal = averageRatings.getOrDefault(name, 0.0);
 
         return PopularLectureDto.ofWithAverage(id, name, creditVal, totalVal, category, avgVal);
     }
