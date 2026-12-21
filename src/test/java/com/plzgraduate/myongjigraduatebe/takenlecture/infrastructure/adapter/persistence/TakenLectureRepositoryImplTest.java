@@ -97,6 +97,37 @@ class TakenLectureRepositoryImplTest {
     }
 
     @Test
+    @DisplayName("수강 기록 순위 조회는 평점을 계산하지 않고, 평점 포함 조회와 같은 순서·수강 수를 돌려준다")
+    void getLectureRankingByTakenCount_matchesTotalCountOrderWithoutRating() {
+        LectureJpaEntity l1 = LectureJpaEntity.builder().id("RL1").name("RLec1").credit(3).duplicateCode(null).isRevoked(0).build();
+        LectureJpaEntity l2 = LectureJpaEntity.builder().id("RL2").name("RLec2").credit(2).duplicateCode(null).isRevoked(0).build();
+        LectureJpaEntity l3 = LectureJpaEntity.builder().id("RL3").name("RLec3").credit(3).duplicateCode(null).isRevoked(0).build();
+        em.persist(l1); em.persist(l2); em.persist(l3);
+
+        // taken counts: l2 x3, l1 x1, l3 x1 (동률은 id 내림차순)
+        persistTaken(l2); persistTaken(l2); persistTaken(l2);
+        persistTaken(l1);
+        persistTaken(l3);
+        em.persist(reviewOf("RLec2", BigDecimal.valueOf(4.0)));
+
+        em.flush();
+        em.clear();
+
+        List<PopularLectureDto> ranking = repository.getLectureRankingByTakenCount();
+        List<PopularLectureDto> withRating = repository.getPopularLecturesByTotalCount();
+
+        assertThat(ranking).extracting(PopularLectureDto::getLectureId)
+                .containsExactly("RL2", "RL3", "RL1");
+        assertThat(ranking).extracting(PopularLectureDto::getTotalCount)
+                .containsExactly(3L, 1L, 1L);
+        assertThat(ranking).extracting(PopularLectureDto::getAverageRating)
+                .containsOnly(0.0);
+        assertThat(ranking).extracting(PopularLectureDto::getLectureId)
+                .containsExactlyElementsOf(withRating.stream().map(PopularLectureDto::getLectureId).toList());
+        assertThat(withRating.getFirst().getAverageRating()).isEqualTo(4.0);
+    }
+
+    @Test
     @DisplayName("countDistinct로 리뷰 조인 중복이 있어도 totalCount가 실제 수강기록 수로 집계된다")
     void countDistinct_preventsInflationFromReviewJoin() {
         // lectures
@@ -131,6 +162,9 @@ class TakenLectureRepositoryImplTest {
         assertThat(result.get(0).getTotalCount()).isEqualTo(3L);
         assertThat(result.get(1).getLectureId()).isEqualTo("L2");
         assertThat(result.get(1).getTotalCount()).isEqualTo(2L);
+        // 평점은 수강 집계와 따로 구해도 과목별 강의평 평균과 같아야 한다.
+        assertThat(result.get(0).getAverageRating()).isEqualTo(4.5);
+        assertThat(result.get(1).getAverageRating()).isEqualTo(3.0);
     }
 
     @Test
@@ -426,16 +460,18 @@ class TakenLectureRepositoryImplTest {
         Mockito.when(tuple.get(QTakenLectureJpaEntity.takenLectureJpaEntity.lecture.name)).thenReturn("NameX");
         Mockito.when(tuple.get(QTakenLectureJpaEntity.takenLectureJpaEntity.lecture.credit)).thenReturn(null); // trigger credit null branch
         Mockito.when(tuple.get(countExp)).thenReturn(null); // trigger total null branch
-        Mockito.when(tuple.get(4, Double.class)).thenReturn(null); // trigger avg null branch
+        // 평점은 별도 집계 맵에서 가져온다. 맵에 없으면 0.0이어야 한다.
 
         java.lang.reflect.Method m = TakenLectureRepositoryImpl.class.getDeclaredMethod(
                 "toDto",
                 com.querydsl.core.Tuple.class,
                 com.querydsl.core.types.dsl.NumberExpression.class,
-                PopularLectureCategory.class
+                PopularLectureCategory.class,
+                java.util.Map.class
         );
         m.setAccessible(true);
-        PopularLectureDto dto = (PopularLectureDto) m.invoke(impl, tuple, countExp, PopularLectureCategory.CORE_CULTURE);
+        PopularLectureDto dto = (PopularLectureDto) m.invoke(
+                impl, tuple, countExp, PopularLectureCategory.CORE_CULTURE, java.util.Map.of());
 
         assertThat(dto.getLectureId()).isEqualTo("X");
         assertThat(dto.getLectureName()).isEqualTo("NameX");

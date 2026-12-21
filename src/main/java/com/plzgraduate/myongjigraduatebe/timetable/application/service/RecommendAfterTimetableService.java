@@ -430,7 +430,8 @@ public class RecommendAfterTimetableService implements RecommendAfterTimetableUs
 
     private List<PopularLectureDto> loadPopularLectures() {
         try {
-            return popularLecturePort.getPopularLecturesByTotalCount();
+            // 추천은 수강 기록 순위와 카테고리만 쓰고 평점은 쓰지 않는다.
+            return popularLecturePort.getLectureRankingByTakenCount();
         } catch (RuntimeException e) {
             log.warn("[RecommendAfter] Failed to load popular lectures: {}", e.getMessage());
             return Collections.emptyList();

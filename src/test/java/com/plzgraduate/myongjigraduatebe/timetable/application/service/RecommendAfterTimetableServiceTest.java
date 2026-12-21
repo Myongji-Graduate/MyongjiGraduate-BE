@@ -269,7 +269,7 @@ class RecommendAfterTimetableServiceTest {
                 .categoryName(PopularLectureCategory.CORE_CULTURE)
                 .averageRating(4.3)
                 .build();
-        when(popularLecturePort.getPopularLecturesByTotalCount())
+        when(popularLecturePort.getLectureRankingByTakenCount())
                 .thenReturn(List.of(dto1, dto2));
 
         Object key1 = createDetailKey(GraduationCategory.CORE_CULTURE, "핵심교양");
