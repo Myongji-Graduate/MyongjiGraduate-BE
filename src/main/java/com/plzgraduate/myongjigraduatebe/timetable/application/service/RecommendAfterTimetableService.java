@@ -562,7 +562,9 @@ public class RecommendAfterTimetableService implements RecommendAfterTimetableUs
         if (studentCategory == null) {
             return Collections.emptySet();
         }
-        return new HashSet<>(studentCategory.getIncludedGraduationCategories());
+        // 한 과목이 여러 카테고리에 속하면 나중에 처리한 카테고리로 매핑된다.
+        // HashSet<enum>은 JVM마다 순회 순서가 달라 재시작할 때마다 추천이 바뀌므로 선언 순서를 유지한다.
+        return new LinkedHashSet<>(studentCategory.getIncludedGraduationCategories());
     }
 
     private List<String> safeExtractRecommended(Long userId, GraduationCategory cat) {
